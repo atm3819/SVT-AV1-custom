@@ -3130,7 +3130,8 @@ static void set_depth_removal_level_controls(PictureControlSet* pcs, ModeDecisio
         int8_t qp_scale_factor = 0;
 
         // modulate the depth-removal level using: (1) tpl-information, specifically the SB delta-qp, and (2) the high-freq information
-        if (pcs->ppcs->frm_hdr.delta_q_params.delta_q_present || pcs->ppcs->r0_delta_qp_md) {
+        if ((pcs->ppcs->frm_hdr.delta_q_params.delta_q_present && !pcs->ppcs->sb_rc.delta_q) ||
+            pcs->ppcs->r0_delta_qp_md) {
             int diff = ctx->sb_ptr->qindex - quantizer_to_qindex[pcs->ppcs->picture_qp];
             if (diff <= -12) {
                 depth_removal_level = MAX(0, (int)depth_removal_level - 4);
@@ -3299,6 +3300,14 @@ static void set_depth_removal_level_controls(PictureControlSet* pcs, ModeDecisio
             dev_32x32_to_16x16_th                   = 200;
             qp_scale_factor                         = 4;
             break;
+        }
+        const ResolutionRange input_resolution = pcs->ppcs->input_resolution;
+        if (pcs->scs->static_config.rtc &&
+            (input_resolution <= INPUT_SIZE_240p_RANGE ||
+             (input_resolution <= INPUT_SIZE_360p_RANGE && SVT_ENC_MODE(pcs->enc_mode) <= ENC_M12))) {
+            disallow_below_16x16_cost_th_multiplier = 0;
+            disallow_below_32x32_cost_th_multiplier = 0;
+            disallow_below_64x64_cost_th_multiplier = 0;
         }
         if (depth_removal_ctrls->enabled) {
             SbGeom* sb_geom = &pcs->ppcs->sb_geom[ctx->sb_index];
@@ -6602,6 +6611,7 @@ static void set_cfl_ctrls(ModeDecisionContext* ctx, uint8_t cfl_level) {
 static void set_rate_est_ctrls(ModeDecisionContext* ctx, uint8_t rate_est_level) {
     MdRateEstCtrls* ctrls = &ctx->rate_est_ctrls;
 
+    ctrls->approx_coeff_rate_shift = 0;
     switch (rate_est_level) {
     case 0:
         ctrls->update_skip_ctx_dc_sign_ctx = 0;
@@ -6641,6 +6651,18 @@ static void set_rate_est_ctrls(ModeDecisionContext* ctx, uint8_t rate_est_level)
     default:
         assert(0);
         break;
+    }
+}
+
+// RTC inter frames: scale down the approximated luma coefficient rates of PD1 at the fastest presets, less so in flat
+// IPP at fine quantization
+static void set_approx_coeff_rate_shift_rtc(PictureControlSet* pcs, ModeDecisionContext* ctx, EncMode enc_mode) {
+    if (ctx->rate_est_ctrls.coeff_rate_est_lvl == 0 && pcs->slice_type != I_SLICE) {
+        uint8_t shift = enc_mode <= ENC_M10 ? 0 : enc_mode <= ENC_M11 ? 1 : 2;
+        if (shift && pcs->ppcs->hierarchical_levels == 0 && pcs->ppcs->picture_qp < 20) {
+            shift--;
+        }
+        ctx->rate_est_ctrls.approx_coeff_rate_shift = shift;
     }
 }
 
@@ -7944,6 +7966,7 @@ void svt_aom_sig_deriv_enc_dec_light_pd1_rtc(PictureControlSet* pcs, ModeDecisio
         }
     }
     set_rate_est_ctrls(ctx, rate_est_level);
+    set_approx_coeff_rate_shift_rtc(pcs, ctx, enc_mode);
 
     // If want to turn off approximating inter rate, must ensure that the approximation is also disabled
     // at the pic level (pcs->approx_inter_rate)
@@ -8198,6 +8221,7 @@ void svt_aom_sig_deriv_enc_dec_rtc(PictureControlSet* pcs, ModeDecisionContext* 
     md_subpel_pme_controls(ctx, pcs->pme_subpel_level);
     uint8_t rate_est_level = pcs->rate_est_level;
     set_rate_est_ctrls(ctx, rate_est_level);
+    set_approx_coeff_rate_shift_rtc(pcs, ctx, enc_mode);
 
     // set at pic-level b/c feature depends on some pic-level initializations
     ctx->approx_inter_rate = pcs->approx_inter_rate;

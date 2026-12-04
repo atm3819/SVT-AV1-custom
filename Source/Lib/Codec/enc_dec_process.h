@@ -61,7 +61,10 @@ typedef struct EncDecContext {
     uint64_t tot_hp_coded_area;
     uint64_t tot_cnt_zero_mv;
     uint64_t tot_total_rate;
+    uint64_t tot_size_units; // frame-size predictor units of the blocks coded by this context
     uint64_t three_quad_energy;
+    // sb_rate_control: state of the current segment
+    SbRcSegment sb_rc;
 
     uint16_t coded_area_sb;
     uint16_t coded_area_sb_uv;

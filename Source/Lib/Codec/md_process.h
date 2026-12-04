@@ -780,6 +780,8 @@ typedef struct MdRateEstCtrls {
     int8_t lpd0_qp_offset;
     // estimate the rate of the first (eob/N) coeff(s) and last coeff only
     uint8_t pd0_fast_coeff_est_level;
+    // Right shift of the approximated luma coefficient rates in PD1 (coeff_rate_est_lvl 0 only)
+    uint8_t approx_coeff_rate_shift;
 } MdRateEstCtrls;
 
 typedef struct IntraCtrls {
@@ -986,6 +988,12 @@ typedef struct ModeDecisionContext {
     int32_t           rdoq_rate;
     uint32_t          rdoq_rate_key;
     uint16_t          rdoq_rate_eob;
+    // The RDOQ result before that one, kept across exactly one further quantization: Cb and Cr are quantized
+    // one after the other before either is costed.
+    const TranLow*    rdoq_rate_prev_qcoeff;
+    int32_t           rdoq_rate_prev;
+    uint32_t          rdoq_rate_prev_key;
+    uint16_t          rdoq_rate_prev_eob;
     SvtPicBufDescPool tx_recon_coeff_pool;
     SvtPicBufDescPool tx_recon_pool;
     SvtPicBufDescPool tx_quant_coeff_pool;
