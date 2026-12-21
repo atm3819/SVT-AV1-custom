@@ -3653,6 +3653,34 @@ static inline void load_buffer_16x4_in_16x16_flip(const int16_t* input, int32x4_
     load_buffer_4x4(input + 3 * 4, buf + 0 * 16, stride, 1);
 }
 
+static inline void fdct16x16_N4_neon(int32x4_t* buf0) {
+    int32x4_t buf1[16];
+    highbd_fdct16_N4_xn_neon(buf0, buf0, fwd_cos_bit_col[2][2], 4);
+    shift_right_2_round_s32_x4_N4(buf0, buf0);
+    transpose_16x4_in_16x16(buf0, buf1);
+    highbd_fdct16_N4_x4_neon(buf1, buf1, fwd_cos_bit_row[2][2]);
+    transpose_arrays_s32_4x4(buf1, buf0);
+}
+
+void svt_av1_fwd_txfm2d_16x16_N4_sub_dct_neon(const uint8_t* src, uint32_t src_stride, const uint8_t* pred,
+                                              uint32_t pred_stride, int32_t* coeff) {
+    int32x4_t buf[64];
+    for (int group = 0; group < 2; group++) {
+        for (int row = 0; row < 16; row++) {
+            const uint8x8_t s          = vld1_u8(src + row * src_stride + group * 8);
+            const uint8x8_t p          = vld1_u8(pred + row * pred_stride + group * 8);
+            const int16x8_t d          = vreinterpretq_s16_u16(vsubl_u8(s, p));
+            buf[group * 32 + row]      = vshll_n_s16(vget_low_s16(d), 2);
+            buf[group * 32 + row + 16] = vshll_n_s16(vget_high_s16(d), 2);
+        }
+    }
+    fdct16x16_N4_neon(buf);
+    for (int row = 0; row < 4; row++) {
+        vst1q_s32(coeff + row * 16, buf[row]);
+        memset(coeff + row * 16 + 4, 0, 12 * sizeof(*coeff));
+    }
+}
+
 void svt_av1_fwd_txfm2d_16x16_N4_neon(int16_t* input, int32_t* output, uint32_t stride, TxType tx_type, uint8_t bd) {
     (void)bd;
     int ud_flip, lr_flip;
@@ -3665,11 +3693,7 @@ void svt_av1_fwd_txfm2d_16x16_N4_neon(int16_t* input, int32_t* output, uint32_t 
     switch (tx_type) {
     case DCT_DCT:
         load_buffer_16x16(input, buf0, stride, 0);
-        highbd_fdct16_N4_xn_neon(buf0, buf0, fwd_cos_bit_col[2][2], 4);
-        shift_right_2_round_s32_x4_N4(buf0, buf0);
-        transpose_16x4_in_16x16(buf0, buf1);
-        highbd_fdct16_N4_x4_neon(buf1, buf1, fwd_cos_bit_row[2][2]);
-        transpose_arrays_s32_4x4(buf1, buf0);
+        fdct16x16_N4_neon(buf0);
         write_buffer_16x16_N4(buf0, output);
         break;
     case ADST_DCT:
